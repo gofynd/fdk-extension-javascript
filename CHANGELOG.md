@@ -4,6 +4,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.1.0] - 2026-12-04
+### Added
+- Optional `token_encryption_key` option in `setupFdk`. When set, the `access_token` and `refresh_token` of every session (platform and partner, online and offline) are encrypted with AES-256-GCM before they are saved to storage. The session id is bound to the ciphertext, so a token copied into another row cannot be decrypted. See README, "How to encrypt stored tokens?".
+- `FdkSecurityWarning` printed at startup when `token_encryption_key` is not set, whatever the log level.
+
+### Changed
+- If `token_encryption_key` is passed but is empty or not a base64 string of 32 bytes (for example an unset env var), startup fails with `FdkInvalidExtensionConfig` instead of storing plain text.
+- Rows saved in plain text before the option was enabled are still readable and are encrypted the next time they are saved (login or token renewal). The library does not rewrite existing data. Extension owners migrate or delete old rows themselves.
+
+### Notes
+- Without `token_encryption_key`, behaviour is unchanged: tokens stay in plain text.
+- After enabling encryption, do not go back to an older library version, because it cannot read encrypted tokens. Back up session data first.
+- Use the same key on every pod and worker. A lost key means stored tokens cannot be read: online users log in again, and unreadable offline rows must be deleted (uninstalling the extension does it) before that company can install again.
+
+## [v2.0.2] - 2026-11-23
+### Fixed
+- npm publish workflow fixes (#95).
+
+### Security
+- Security release (#96).
+
 ## [v2.0.1] - 2026-06-23
 ### Fixed
 - Stored `company_id` as an integer in `/fp/auto_install` sessions, matching `/fp/install` and avoiding mixed string/number values in extension storage.

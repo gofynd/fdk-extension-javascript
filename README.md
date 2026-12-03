@@ -42,6 +42,74 @@ app.use(fdkClient.fdkHandler);
 app.listen(8080);
 ```
 
+#### How to encrypt stored tokens?
+
+Every time someone opens your extension, the library saves a **session** in your storage. The session holds an `access_token` and, in `offline` mode, a long-lived `refresh_token`. By default these are saved as **plain text**, so anyone who can read your database (or a backup of it) can use them to call Fynd APIs.
+
+Pass `token_encryption_key` and the library encrypts them (AES-256-GCM) before they reach your storage.
+
+##### Turn it on
+
+1. Generate a key once and keep it in your secret manager. Never put it in code or in git.
+
+   ```bash
+   openssl rand -base64 32
+   ```
+
+2. Pass it to `setupFdk`:
+
+   ```javascript
+   setupFdk({
+     // ...
+     token_encryption_key: process.env.TOKEN_ENCRYPTION_KEY,
+   });
+   ```
+
+3. Deploy with the **same key on every pod and worker**. They share the same sessions, so a different key means they cannot read each other's data.
+
+If you leave the option out, nothing changes: tokens stay in plain text and a `FdkSecurityWarning` is printed at startup. If you pass the option but the value is empty or not a valid key (for example the env var is not set), the app **refuses to start** instead of silently storing plain text.
+
+##### What is encrypted
+
+Only `access_token` and `refresh_token`. The rest of the session (`company_id`, `organization_id`, `scope`, `access_mode`, `expires`, ...) stays readable, so you can still look rows up. Online and offline sessions are covered, for both platform and partner extensions.
+
+An encrypted value looks like `enc:v1:default:<iv>:<tag>:<data>`. It is tied to the session it belongs to, so a token copied into another row cannot be decrypted.
+
+##### Works with every storage
+
+The encryption happens inside the library, before your storage receives the data. Your storage just saves and returns a different string, so there is nothing to change in it.
+
+| Storage | Where the sessions live | Covered |
+|---|---|---|
+| `RedisStorage` | Redis keys with your prefix | yes |
+| `MultiLevelStorage` | Redis (cache) **and** MongoDB collection (default `fdk_ext_acc_tokens`, or your `collectionName`) | yes, both layers |
+| `SQLiteStorage` | table `storage` | yes |
+| `MemoryStorage` | in the process | yes |
+| Your own storage class | wherever you save them | yes, for example MongoDB only |
+
+`MultiLevelStorage` is the only built-in storage that uses MongoDB, and it needs Redis too. If you want MongoDB without Redis, write your own class (see [Custom storage class](/express/storage/README.md)). It works the same way.
+
+One thing to check in a custom storage: an encrypted token is longer than a plain one (about a third longer, plus around 60 characters). It fits in Redis and MongoDB without any change, but a fixed-size column such as `VARCHAR(255)` can be too small.
+
+##### Rows you already have (migration)
+
+The library **does not rewrite existing data**. That part is yours to decide.
+
+- Old plain-text rows stay readable after you turn the option on. Each one is encrypted the next time it is saved: when the user opens the extension, or when an offline token is renewed because your background code used it.
+- **Online** sessions expire by themselves after a few hours, and the new ones are written encrypted.
+- **Offline** sessions are saved without an expiry. Those of companies that nobody touches stay in plain text until you deal with them: re-save them with your own script, or delete them (the company then opens the extension once to get a new session).
+- With `MultiLevelStorage`, clean **both** places. Reads look in Redis first, so a plain row left in Redis keeps being served even after Mongo is fixed. Flushing the Redis keys of your prefix is safe, because the cache refills from Mongo.
+- Old plain copies can still exist in backups, Redis snapshots and replicas. If you must treat the old tokens as leaked, revoke them as well. Encrypting does not make an already exposed token safe.
+
+##### Before you turn it on
+
+- **Do not lose the key.** If it is lost (or a pod runs with a different key), the stored tokens cannot be read and the library throws `Failed to decrypt stored token`. It never falls back to the unreadable value, and it does not overwrite the row either.
+  - Online sessions: the user just logs in again and gets a new session.
+  - Offline sessions matter most. Webhooks and other background work fail, and opening the extension again also fails for that company while the unreadable row exists. Delete the row first (uninstalling the extension deletes it), then the company can install or open the extension again and a new session is saved.
+  - Back the key up like any other secret. A pod running with the wrong key is a configuration mistake: fix the key instead of deleting rows.
+- **No going back.** After you enable it, do not run an older library version, because it cannot read encrypted tokens. Back up your session data first.
+- **Other code that reads the sessions directly** (reports, scripts, dashboards) will now see `enc:v1:...` instead of tokens.
+
 #### How to call platform apis?
 
 To call platform api you need to have instance of `PlatformClient`. Instance holds methods for SDK classes. All routes registered under `platformApiRoutes` express router will have `platformClient` under request object which is instance of `PlatformClient`.
