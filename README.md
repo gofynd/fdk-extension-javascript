@@ -69,6 +69,8 @@ Pass `token_encryption_key` and the library encrypts them (AES-256-GCM) before t
 
 If you leave the option out, nothing changes: tokens stay in plain text and a `FdkSecurityWarning` is printed at startup. If you pass the option but the value is empty or not a valid key (for example the env var is not set), the app **refuses to start** instead of silently storing plain text.
 
+The key must be exactly what `openssl rand -base64 32` prints: standard base64, 44 characters, ending in a single `=`. Spaces or a newline at the very start or end are ignored (copy and paste, secret managers). Anything else stops the app at startup with a clear message, so a damaged key never goes unnoticed: quotes around the key, a stray character or space inside it, a missing or extra `=`, the URL-safe form (`-` and `_`), or a hex key.
+
 ##### What is encrypted
 
 Only `access_token` and `refresh_token`. The rest of the session (`company_id`, `organization_id`, `scope`, `access_mode`, `expires`, ...) stays readable, so you can still look rows up. Online and offline sessions are covered, for both platform and partner extensions.

@@ -10,7 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `FdkSecurityWarning` printed at startup when `token_encryption_key` is not set, whatever the log level.
 
 ### Changed
-- If `token_encryption_key` is passed but is empty or not a base64 string of 32 bytes (for example an unset env var), startup fails with `FdkInvalidExtensionConfig` instead of storing plain text.
+- If `token_encryption_key` is passed but is empty or not valid (for example an unset env var), startup fails with `FdkInvalidExtensionConfig` instead of storing plain text. The key must be standard base64 of 32 bytes, exactly as printed by `openssl rand -base64 32`; quotes, stray characters, a missing or extra `=`, URL-safe base64 and hex are rejected. Spaces or a newline around the key are ignored.
+- Stored values are only decrypted with the full 16 byte authentication tag and a 12 byte iv (`authTagLength` is set on both encrypt and decrypt), so a shortened tag is refused.
 - Rows saved in plain text before the option was enabled are still readable and are encrypted the next time they are saved (login or token renewal). The library does not rewrite existing data. Extension owners migrate or delete old rows themselves.
 
 ### Notes

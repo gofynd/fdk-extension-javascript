@@ -152,7 +152,8 @@ describe('Token encryption in session storage', () => {
 
     it('rejects an invalid key at initialization', async () => {
         // undefined / '' is what a missing env var gives: must fail, not fall back to plain text
-        for (const bad of [undefined, '', 'too-short', crypto.randomBytes(16).toString('base64'), 12345]) {
+        const good = newKey();
+        for (const bad of [undefined, '', 'too-short', crypto.randomBytes(16).toString('base64'), 12345, `"${good}"`, `${good}!`]) {
             await expectAsync(extension.initialize({ storage, token_encryption_key: bad }))
                 .toBeRejectedWithError(/token_encryption_key/);
         }

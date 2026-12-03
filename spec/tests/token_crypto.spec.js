@@ -37,6 +37,39 @@ describe('TokenCrypto', () => {
                 expect(() => new TokenCrypto(key)).toThrowError(/token_encryption_key/);
             });
         });
+
+        it('rejects a key string that is damaged, even when the rest still decodes to 32 bytes', () => {
+            const good = newKey(); // 44 characters, ends with one "="
+            const damaged = {
+                'wrapped in quotes': `"${good}"`,
+                'wrapped in single quotes': `'${good}'`,
+                'a stray symbol inside': `${good.slice(0, 10)}!${good.slice(10)}`,
+                'a stray space inside': `${good.slice(0, 10)} ${good.slice(10)}`,
+                'a newline inside': `${good.slice(0, 10)}\n${good.slice(10)}`,
+                'a trailing symbol': `${good}!`,
+                'a variable name left in front': `TOKEN_ENCRYPTION_KEY=${good}`,
+                'no = padding': good.replace(/=+$/, ''),
+                'extra = padding': `${good}=`,
+                'url-safe characters': good.replace(/\+/g, '-').replace(/\//g, '_'),
+                'hex instead of base64': crypto.randomBytes(32).toString('hex'),
+            };
+            // make sure the url-safe case really differs from the good key
+            const urlSafe = crypto.randomBytes(32).toString('base64');
+            damaged['url-safe, chosen to contain - or _'] = urlSafe.replace(/\+/g, '-').replace(/\//g, '_');
+
+            Object.entries(damaged).forEach(([name, key]) => {
+                if (key === good) return; // a key without + or / looks the same url-safe
+                expect(() => new TokenCrypto(key)).withContext(name).toThrowError(/token_encryption_key/);
+            });
+        });
+
+        it('accepts spaces or a newline around the key (copy and paste, secret managers)', () => {
+            const good = newKey();
+            const value = new TokenCrypto(good).encryptValue('my-token', SID);
+            [`  ${good}`, `${good}\n`, `\t${good}  \r\n`].forEach((padded) => {
+                expect(new TokenCrypto(padded).decryptValue(value, SID)).toBe('my-token');
+            });
+        });
     });
 
     describe('encryptValue / decryptValue', () => {
@@ -98,6 +131,52 @@ describe('TokenCrypto', () => {
                 'enc:v1:default',
             ].forEach((v) => {
                 expect(() => tc.decryptValue(v, SID)).toThrowError(/Failed to decrypt/);
+            });
+        });
+
+        describe('authentication tag and iv length', () => {
+            const parts = (value) => value.split(':');
+            const withPart = (value, index, buffer) => {
+                const p = parts(value);
+                p[index] = buffer.toString('base64');
+                return p.join(':');
+            };
+            const bytes = (value, index) => Buffer.from(parts(value)[index], 'base64');
+
+            it('always writes a 16 byte tag and a 12 byte iv', () => {
+                for (let i = 0; i < 20; i++) {
+                    const value = tc.encryptValue(`token-${i}-${'x'.repeat(i)}`, SID);
+                    expect(bytes(value, 3).length).toBe(12);
+                    expect(bytes(value, 4).length).toBe(16);
+                }
+            });
+
+            it('refuses a tag that was cut short, even though the cut tag is a valid prefix of the real one', () => {
+                const value = tc.encryptValue('my-token', SID);
+                const tag = bytes(value, 4);
+                [15, 12, 8, 4, 2, 1, 0].forEach((length) => {
+                    const cut = withPart(value, 4, tag.subarray(0, length));
+                    expect(() => tc.decryptValue(cut, SID)).withContext(`${length} byte tag`).toThrowError(/Failed to decrypt/);
+                });
+            });
+
+            it('refuses a tag that is longer than 16 bytes', () => {
+                const value = tc.encryptValue('my-token', SID);
+                const longer = Buffer.concat([bytes(value, 4), crypto.randomBytes(4)]);
+                expect(() => tc.decryptValue(withPart(value, 4, longer), SID)).toThrowError(/Failed to decrypt/);
+            });
+
+            it('refuses an iv that is not 12 bytes', () => {
+                const value = tc.encryptValue('my-token', SID);
+                [0, 8, 11, 13, 16].forEach((length) => {
+                    expect(() => tc.decryptValue(withPart(value, 3, crypto.randomBytes(length)), SID))
+                        .withContext(`${length} byte iv`).toThrowError(/Failed to decrypt/);
+                });
+            });
+
+            it('still decrypts a normal value with the full length tag and iv', () => {
+                const value = tc.encryptValue('my-token', SID);
+                expect(tc.decryptValue(value, SID)).toBe('my-token');
             });
         });
 
