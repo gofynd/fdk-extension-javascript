@@ -40,6 +40,9 @@ describe('TokenCrypto', () => {
 
         it('rejects a key string that is damaged, even when the rest still decodes to 32 bytes', () => {
             const good = newKey(); // 44 characters, ends with one "="
+            // a key that contains "+" or "/", so that its URL-safe form really is a different string
+            let withSymbols = newKey();
+            while (!/[+/]/.test(withSymbols)) withSymbols = newKey();
             const damaged = {
                 'wrapped in quotes': `"${good}"`,
                 'wrapped in single quotes': `'${good}'`,
@@ -50,15 +53,11 @@ describe('TokenCrypto', () => {
                 'a variable name left in front': `TOKEN_ENCRYPTION_KEY=${good}`,
                 'no = padding': good.replace(/=+$/, ''),
                 'extra = padding': `${good}=`,
-                'url-safe characters': good.replace(/\+/g, '-').replace(/\//g, '_'),
+                'url-safe characters (- and _)': withSymbols.replace(/\+/g, '-').replace(/\//g, '_'),
                 'hex instead of base64': crypto.randomBytes(32).toString('hex'),
             };
-            // make sure the url-safe case really differs from the good key
-            const urlSafe = crypto.randomBytes(32).toString('base64');
-            damaged['url-safe, chosen to contain - or _'] = urlSafe.replace(/\+/g, '-').replace(/\//g, '_');
 
             Object.entries(damaged).forEach(([name, key]) => {
-                if (key === good) return; // a key without + or / looks the same url-safe
                 expect(() => new TokenCrypto(key)).withContext(name).toThrowError(/token_encryption_key/);
             });
         });
