@@ -8,12 +8,15 @@ const logger = require('./logger');
 const { fdkAxios } = require('@gofynd/fdk-client-javascript/sdk/common/AxiosHelper');
 const { version } = require('./../package.json');
 const { RetryManger } = require("./retry_manager")
+const { TokenCrypto } = require("./session/token_crypto");
+const { TOKEN_ENCRYPTION_OPTION, SECURITY_WARNING_TYPE } = require("./constants");
 
 class Extension {
     constructor() {
         this.api_key = null;
         this.api_secret = null;
         this.storage = null;
+        this.tokenCrypto = null;
         this.base_url = null;
         this.callbacks = null;
         this.access_mode = null;
@@ -34,6 +37,22 @@ class Extension {
         this.configData = data;
 
         this.storage = data.storage;
+
+        // Passing the option with an empty value (e.g. a missing env var) is an error, not an opt-out.
+        if (TOKEN_ENCRYPTION_OPTION in data) {
+            try {
+                this.tokenCrypto = new TokenCrypto(data[TOKEN_ENCRYPTION_OPTION]);
+            } catch (err) {
+                throw new FdkInvalidExtensionConfig(err.message);
+            }
+        } else {
+            this.tokenCrypto = null;
+            // process.emitWarning prints to stderr whatever the logger level is
+            process.emitWarning(
+                `\`${TOKEN_ENCRYPTION_OPTION}\` is not set: session tokens (access_token, refresh_token) are stored in plain text. See the README section 'How to encrypt stored tokens?'.`,
+                SECURITY_WARNING_TYPE
+            );
+        }
 
         if (!data.api_key) {
             throw new FdkInvalidExtensionConfig("Invalid api_key");
