@@ -10,8 +10,12 @@ function sessionMiddleware(strict) {
             const compCookieName = `${SESSION_COOKIE_NAME}_${companyId}`
             let sessionId = req.signedCookies[compCookieName];
             req.fdkSession = await SessionStorage.getSession(sessionId);
-    
-            if(strict && !req.fdkSession) {
+
+            // A session that only went through /fp/install (started the OAuth flow but never
+            // finished it) has no access_token: it exists but was never actually logged in.
+            // Accepting it here would let anyone reach every route behind this gate just by
+            // calling /fp/install for any company_id, with no login at all.
+            if(strict && (!req.fdkSession || !req.fdkSession.access_token)) {
                 return res.status(401).json({ "message": "unauthorized" });
             }
             next();
@@ -27,7 +31,9 @@ function partnerSessionMiddleware(isStrict) {
             let sessionId = req.signedCookies[ADMIN_SESSION_COOKIE_NAME];
             req.fdkSession = await SessionStorage.getSession(sessionId);
 
-            if (isStrict && !req.fdkSession) {
+            // Same gap as sessionMiddleware above, on the partner/admin side: a session from
+            // /adm/install alone has no access_token until /adm/auth completes.
+            if (isStrict && (!req.fdkSession || !req.fdkSession.access_token)) {
                 return res.status(401).json({"message": "Unauthorized"});
             }
             next();
