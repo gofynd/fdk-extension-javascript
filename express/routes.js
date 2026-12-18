@@ -1,4 +1,5 @@
 'use strict';
+const crypto = require('crypto');
 const express = require('express');
 const { v4: uuidv4 } = require("uuid");
 const Session = require("./session/session");
@@ -10,6 +11,26 @@ const logger = require('./logger');
 const urljoin = require('url-join');
 const FdkRoutes = express.Router();
 
+// /fp/uninstall carries no session/cookie at all, so the only thing that can prove a call really
+// came from the platform is this signature: x-fp-signature = HMAC-SHA256 of
+// JSON.stringify({client_id, company_id, cluster}), keyed with the extension's own api_secret.
+// The platform already sends it; this only verifies it.
+function verifyUninstallSignature(req, secret) {
+    const providedSignature = req.headers['x-fp-signature'];
+    if (!providedSignature) {
+        return false;
+    }
+    const { client_id, company_id, cluster } = req.body || {};
+    const payload = JSON.stringify({ client_id, company_id, cluster });
+    const expectedSignature = crypto.createHmac('sha256', secret).update(payload).digest('hex');
+
+    const provided = Buffer.from(providedSignature, 'utf8');
+    const expected = Buffer.from(expectedSignature, 'utf8');
+    if (provided.length !== expected.length) {
+        return false; // timingSafeEqual throws on a length mismatch instead of just returning false
+    }
+    return crypto.timingSafeEqual(provided, expected);
+}
 
 function setupRoutes(ext) {
 
@@ -26,7 +47,7 @@ function setupRoutes(ext) {
 
             session = new Session(Session.generateSessionId(true));
 
-            let sessionExpires = new Date(Date.now() + 900000); // 15 min
+            let sessionExpires = new Date(Date.now() + 300000); // 5 min
 
             if (session.isNew) {
                 session.company_id = companyId;
@@ -219,6 +240,9 @@ function setupRoutes(ext) {
 
     FdkRoutes.post("/fp/uninstall", async (req, res, next) => {
         try {
+            if (!verifyUninstallSignature(req, ext.api_secret)) {
+                return res.status(401).json({ "message": "Invalid signature" });
+            }
             let { company_id } = req.body;
             let sid;
             if (!ext.isOnlineAccessMode()) {
@@ -244,7 +268,7 @@ function setupRoutes(ext) {
             let session;
 
             session = new Session(Session.generateSessionId(true));
-            let sessionExpires = new Date(Date.now() + 900000);
+            let sessionExpires = new Date(Date.now() + 300000); // 5 min
 
             if (session.isNew) {
                 session.organization_id = organizationId;

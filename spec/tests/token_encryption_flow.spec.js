@@ -66,6 +66,16 @@ function installMocks() {
 const cookieOf = (res) => res.headers['set-cookie'].map((c) => c.split(';')[0]).join('; ');
 const offlineSid = (id) => Session.generateSessionId(false, { cluster: CLUSTER, id });
 
+// /fp/uninstall now requires the same x-fp-signature the platform sends in production, computed over
+// the exact body it posts: {client_id, company_id, cluster} (see spec/tests/fp_install_session_gate.spec.js
+// for the dedicated tests on that check). The body here must carry all three fields, matching production,
+// not just company_id: the signature covers all three, so a body missing the other two won't verify.
+const uninstallBody = (companyId, clientId = 'API_KEY') => ({ client_id: clientId, company_id: companyId, cluster: CLUSTER });
+const signUninstall = (companyId, clientId = 'API_KEY') => crypto
+    .createHmac('sha256', 'API_SECRET')
+    .update(JSON.stringify(uninstallBody(companyId, clientId)))
+    .digest('hex');
+
 describe('Token encryption through the real OAuth routes', () => {
     let storage;
     let fdk;
@@ -238,7 +248,7 @@ describe('Token encryption through the real OAuth routes', () => {
             await launch({ access_mode: 'offline', token_encryption_key: key }, { companyId: 2 });
             expect(await storage.get(offlineSid(2))).not.toBeNull();
 
-            const res = await request.post('/fp/uninstall').send({ company_id: 2 });
+            const res = await request.post('/fp/uninstall').set('x-fp-signature', signUninstall(2)).send(uninstallBody(2));
 
             expect(res.status).toBe(200);
             expect(await storage.get(offlineSid(2))).toBeNull();
@@ -287,7 +297,7 @@ describe('Token encryption through the real OAuth routes', () => {
             expect((await storage.get(offlineSid(2))).access_token.startsWith('enc:v1:')).toBeTrue(); // not overwritten
 
             // uninstall deletes the row without reading it, so it is the way out
-            expect((await request.post('/fp/uninstall').send({ company_id: 2 })).status).toBe(200);
+            expect((await request.post('/fp/uninstall').set('x-fp-signature', signUninstall(2)).send(uninstallBody(2))).status).toBe(200);
             expect((await request.post('/fp/auto_install').send({ company_id: '2', code: 'abc' })).status).toBe(200);
             expect((await fdk.getPlatformClient(2)).config.oauthClient.token).toBe(C2.offline);
         });
